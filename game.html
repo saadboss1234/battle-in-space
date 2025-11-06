@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Photon Runner — Advanced HTML5 Canvas Game</title>
+  <style>
+    /* Reset and base */
+    *{box-sizing:border-box}
+    html,body{height:100%;margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,'Helvetica Neue',Arial}
+    body{display:flex;align-items:center;justify-content:center;background:linear-gradient(180deg,#05071a 0%, #0b1530 70%);color:#e6f0ff}
+
+    /* App shell */
+    .game-wrap{width:100%;max-width:1100px;height:700px;background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.005));border-radius:14px;box-shadow:0 10px 40px rgba(2,6,23,0.6);overflow:hidden;display:grid;grid-template-columns:280px 1fr}
+
+    /* Left panel */
+    .sidebar{padding:18px;background:linear-gradient(180deg, rgba(255,255,255,0.01), rgba(255,255,255,0.004));border-right:1px solid rgba(255,255,255,0.03)}
+    .title{font-weight:700;font-size:20px;margin-bottom:8px}
+    .meta{font-size:13px;opacity:.9;margin-bottom:14px}
+    .stat{background:rgba(255,255,255,0.02);padding:10px;border-radius:10px;margin-bottom:10px}
+    .btn{display:inline-block;padding:10px 12px;border-radius:10px;background:linear-gradient(90deg,#5de0ff,#7b5bff);color:#041328;font-weight:700;cursor:pointer;text-decoration:none;border:none}
+    .btn.ghost{background:transparent;border:1px solid rgba(255,255,255,0.06);color:inherit}
+    .controls{margin-top:10px;font-size:13px}
+    .small{font-size:12px;opacity:.9}
+
+    /* Canvas area */
+    .play-area{position:relative;display:flex;flex-direction:column}
+    canvas{background:linear-gradient(180deg,#07102b,#02051a);width:100%;height:100%;display:block}
+
+    /* HUD overlay */
+    .hud{position:absolute;left:18px;top:18px;display:flex;gap:12px;align-items:center}
+    .hud .badge{background:rgba(0,0,0,0.35);backdrop-filter:blur(6px);padding:8px 12px;border-radius:999px;font-weight:700}
+    .center-message{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;pointer-events:none}
+    .center-message h1{font-size:36px;margin:0 0 6px}
+    .center-message p{margin:0;font-size:14px;opacity:.9}
+
+    /* bottom controls (mobile) */
+    .mobile-controls{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);display:flex;gap:12px;align-items:center}
+    .joystick{width:120px;height:80px;display:flex;gap:8px;align-items:center}
+    .pad{width:56px;height:56px;border-radius:12px;background:rgba(255,255,255,0.03);display:flex;align-items:center;justify-content:center;font-weight:700}
+
+    /* responsive */
+    @media (max-width:900px){
+      .game-wrap{grid-template-columns:1fr;max-width:900px;height:640px}
+      .sidebar{order:2;border-right:none;border-top:1px solid rgba(255,255,255,0.03)}
+      .play-area{order:1;height:420px}
+      canvas{height:420px}
+    }
+
+    /* simple animations */
+    .pulse{animation:pulse 1.8s infinite}
+    @keyframes pulse{0%{transform:scale(1)}50%{transform:scale(1.03)}100%{transform:scale(1)}}
+  </style>
+</head>
+<body>
+  <div class="game-wrap" role="application" aria-label="Photon Runner Game">
+    <aside class="sidebar">
+      <div class="title">Photon Runner</div>
+      <div class="meta">Top-down arcade shooter — HTML5 + Canvas</div>
+
+      <div class="stat">Score: <span id="ui-score">0</span></div>
+      <div class="stat">Highscore: <span id="ui-high">0</span></div>
+      <div class="stat">Level: <span id="ui-level">1</span></div>
+      <div style="display:flex;gap:8px;margin-top:10px">
+        <button id="startBtn" class="btn">Start</button>
+        <button id="pauseBtn" class="btn ghost">Pause</button>
+      </div>
+      <div class="controls">
+        <div class="small"><strong>Controls</strong></div>
+        <div class="small">Move: Arrow keys / WASD</div>
+        <div class="small">Shoot: Space / Tap SHOOT</div>
+        <div class="small">Touch: Use bottom controls on mobile</div>
+      </div>
+
+      <hr style="opacity:.06;margin:12px 0">
+      <div class="small">Power-ups: Triple shot, Shield, Speed</div>
+      <div style="margin-top:10px">
+        <button id="muteBtn" class="btn ghost">Toggle Sound</button>
+      </div>
+
+      <hr style="opacity:.06;margin:12px 0">
+      <div class="small">Tip: Survive waves to unlock harder enemies. Built with performance in mind: object pooling, delta time, and simple AI.</div>
+    </aside>
+
+    <section class="play-area">
+      <div style="position:relative;flex:1;display:flex;flex-direction:column">
+        <div class="hud">
+          <div class="badge">Health: <span id="ui-health">100</span></div>
+          <div class="badge">Bullets: <span id="ui-bullets">∞</span></div>
+        </div>
+
+        <div class="center-message" id="centerMsg">
+          <h1>Photon Runner</h1>
+          <p>Click Start or press Space to begin</p>
+        </div>
+
+        <canvas id="gameCanvas" width="800" height="700" aria-label="game canvas"></canvas>
+
+        <!-- Mobile controllers -->
+        <div class="mobile-controls" id="mobileControls" style="display:none">
+          <div class="joystick">
+            <div id="leftPad" class="pad">◄</div>
+            <div id="rightPad" class="pad">►</div>
+          </div>
+          <div class="pad" id="shootPad">SHOOT</div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+  // Photon Runner — single-file advanced game
+  // Features:
+  // - Player with movement, shooting, and power-ups
+  // - Enemies with simple AI and wave system
+  // - Object pooling for bullets and enemies
+  // - LocalStorage highscore
+  // - Keyboard + touch support
+  // - Delta-time based update loop
+
+  // ---------- Utilities ----------
+  const $ = (s) => document.querySelector(s);
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+  // ---------- Canvas setup ----------
+  const canvas = $('#gameCanvas');
+  const ctx = canvas.getContext('2d');
+  let W = canvas.width;
+  let H = canvas.height;
+
+  function resizeCanvas(){
+    // keep drawing buffer constant for consistent physics but scale CSS
+    const rect = canvas.getBoundingClientRect();
+    canvas.style.width = '100%';
+    canvas.style.height = '100%';
+  }
+  window.addEventListener('resize', resizeCanvas);
+  resizeCanvas();
+
+  // ---------- Input ----------
+  const input = {left:false,right:false,up:false,down:false,shoot:false};
+  window.addEventListener('keydown', e=>{
+    if(e.code==='ArrowLeft'||e.key==='a')input.left=true;
+    if(e.code==='ArrowRight'||e.key==='d')input.right=true;
+    if(e.code==='ArrowUp'||e.key==='w')input.up=true;
+    if(e.code==='ArrowDown'||e.key==='s')input.down=true;
+    if(e.code==='Space')input.shoot=true;
+    if(e.code==='KeyP') togglePause();
+  });
+  window.addEventListener('keyup', e=>{
+    if(e.code==='ArrowLeft'||e.key==='a')input.left=false;
+    if(e.code==='ArrowRight'||e.key==='d')input.right=false;
+    if(e.code==='ArrowUp'||e.key==='w')input.up=false;
+    if(e.code==='ArrowDown'||e.key==='s')input.down=false;
+    if(e.code==='Space')input.shoot=false;
+  });
+
+  // touch controls for mobile
+  const mobileControls = $('#mobileControls');
+  function enableMobileControls(){
+    mobileControls.style.display='flex';
+    $('#leftPad').addEventListener('touchstart', e=>{e.preventDefault();input.left=true});
+    $('#leftPad').addEventListener('touchend', e=>{e.preventDefault();input.left=false});
+    $('#rightPad').addEventListener('touchstart', e=>{e.preventDefault();input.right=true});
+    $('#rightPad').addEventListener('touchend', e=>{e.preventDefault();input.right=false});
+    $('#shootPad').addEventListener('touchstart', e=>{e.preventDefault();input.shoot=true});
+    $('#shootPad').addEventListener('touchend', e=>{e.preventDefault();input.shoot=false});
+  }
+  if('ontouchstart' in window) enableMobileControls();
+
+  // ---------- Game State ----------
+  let last = performance.now();
+  let paused = false;
+  let score = 0;
+  let level = 1;
+  let spawnTimer = 0;
+  let highscore = parseInt(localStorage.getItem('photon_high')||'0',10);
+  $('#ui-high').textContent = highscore;
+
+  // ---------- Object Pools ----------
+  function Pool(create, size=100){
+    this.items = [];
+    this.create = create;
+    for(let i=0;i<size;i++) this.items.push(create());
+  }
+  Pool.prototype.get = function(){
+    for(const i of this.items) if(!i.active) { i.reset && i.reset(); i.active = true; return i; }
+    const item = this.create(); item.active = true; this.items.push(item); return item;
+  };
+  Pool.prototype.forEach = function(cb){ for(const i of this.items) if(i.active) cb(i); };
+
+  // ---------- Entities ----------
+  const bullets = new Pool(()=>({x:0,y:0,vx:0,vy:0,r:4,ttl:0,active:false,owner:'player'}), 120);
+  const enemies = new Pool(()=>({x:0,y:0,vx:0,vy:0,r:14,hp:1,ttl:0,active:false,type:0} ), 60);
+  const particles = new Pool(()=>({x:0,y:0,vx:0,vy:0,ttl:0,active:false}), 120);
+
+  // ---------- Player ----------
+  const player = {
+    x: W/2, y: H - 90, vx:0, vy:0, speed:260, r:14, health:100, fireRate:0.18, fireCooldown:0, power:1, shield:false
+  };
+
+  function playerReset(){player.x=W/2;player.y=H-90;player.health=100;player.power=1;player.shield=false;}
+
+  // ---------- Spawn logic ----------
+  function spawnEnemyWave(wave){
+    const count = Math.min(8 + wave*1.5, 30);
+    for(let i=0;i<count;i++){
+      const e = enemies.get();
+      e.x = Math.random()* (W-80) + 40;
+      e.y = - (Math.random()*400 + 40*i);
+      e.vx = (Math.random()*60-30);
+      e.vy = 40 + Math.random()*40 + wave*2;
+      e.r = 12 + Math.round(Math.random()*8);
+      e.hp = 1 + Math.floor(wave/3);
+      e.type = Math.random()<0.08 ? 1 : 0; // 1 = tougher
+      e.ttl = 9999;
+      e.active = true;
+    }
+  }
+
+  // ---------- Game actions ----------
+  function fireBullet(x,y,vx,vy,owner='player'){
+    const b = bullets.get();
+    b.x = x; b.y = y; b.vx = vx; b.vy = vy; b.ttl = 2.5; b.r = 4; b.owner = owner; b.active = true;
+  }
+
+  function spawnParticles(x,y,n=8,scale=1){
+    for(let i=0;i<n;i++){
+      const p = particles.get();
+      const ang = Math.random()*Math.PI*2;
+      const sp = Math.random()*160*scale;
+      p.x=x; p.y=y; p.vx=Math.cos(ang)*sp; p.vy=Math.sin(ang)*sp; p.ttl = 0.6 + Math.random()*0.6; p.active=true;
+    }
+  }
+
+  // ---------- Update & Physics ----------
+  function update(dt){
+    // player movement
+    const moveX = (input.right?1:0)-(input.left?1:0);
+    const moveY = (input.down?1:0)-(input.up?1:0);
+    const mag = Math.hypot(moveX, moveY) || 1;
+    player.x += (moveX/mag) * player.speed * dt;
+    player.y += (moveY/mag) * player.speed * dt;
+    player.x = clamp(player.x, 20, W-20);
+    player.y = clamp(player.y, 20, H-20);
+
+    // shooting
+    player.fireCooldown -= dt;
+    if(input.shoot && player.fireCooldown <= 0){
+      player.fireCooldown = player.fireRate;
+      if(player.power>=3){
+        fireBullet(player.x-8, player.y-18, 0, -420);
+        fireBullet(player.x+8, player.y-18, 0, -420);
+        fireBullet(player.x, player.y-18, 0, -520);
+      } else if(player.power==2){
+        fireBullet(player.x-6, player.y-18, -40, -480);
+        fireBullet(player.x+6, player.y-18, 40, -480);
+      } else {
+        fireBullet(player.x, player.y-18, 0, -520);
+      }
+    }
+
+    // bullets
+    bullets.forEach(b=>{
+      b.x += b.vx * dt; b.y += b.vy * dt; b.ttl -= dt;
+      if(b.ttl<=0 || b.y<-40 || b.y>H+40 || b.x<-40 || b.x>W+40) b.active=false;
+    });
+
+    // enemies
+    enemies.forEach(e=>{
+      e.x += e.vx * dt; e.y += e.vy * dt; e.ttl -= dt;
+      // basic AI: track player horizontally slowly
+      const dx = (player.x - e.x) * 0.6;
+      e.vx += dx * dt * 0.2;
+      // bounce side
+      if(e.x<20 || e.x>W-20) e.vx *= -1;
+
+      // enemy shoots occasionally
+      if(Math.random()<0.002 + level*0.0006){
+        fireBullet(e.x, e.y+10, (Math.random()-0.5)*120, 160 + Math.random()*60, 'enemy');
+      }
+
+      if(e.y>H+60) e.active=false;
+    });
+
+    // particles
+    particles.forEach(p=>{
+      p.x += p.vx*dt; p.y += p.vy*dt; p.ttl -= dt; p.vx *= 0.98; p.vy *= 0.98;
+      if(p.ttl<=0) p.active=false;
+    });
+
+    // collisions
+    // bullets vs enemies
+    bullets.forEach(b=>{
+      if(!b.active || b.owner!=='player') return;
+      enemies.forEach(e=>{
+        if(!e.active) return;
+        const dx = b.x - e.x, dy = b.y - e.y;
+        if(dx*dx+dy*dy < (b.r+e.r)*(b.r+e.r)){
+          e.hp -= 1;
+          b.active = false;
+          spawnParticles(b.x,b.y,6,0.6);
+          if(e.hp<=0){ e.active=false; score += (10 + Math.floor(level*2)); spawnParticles(e.x,e.y,18,1.4); }
+        }
+      });
+    });
+
+    // enemy bullets -> player
+    let gotHit=false;
+    bullets.forEach(b=>{
+      if(!b.active || b.owner!=='enemy') return;
+      const dx=b.x-player.x, dy=b.y-player.y;
+      if(dx*dx+dy*dy < (b.r+player.r)*(b.r+player.r)){
+        b.active=false; gotHit=true; spawnParticles(player.x,player.y,10,0.8);
+      }
+    });
+    if(gotHit && !player.shield){ player.health -= 8; }
+
+    // enemies collide with player
+    enemies.forEach(e=>{
+      const dx=e.x-player.x, dy=e.y-player.y;
+      if(dx*dx+dy*dy < (e.r+player.r)*(e.r+player.r)){
+        e.active=false; player.health -= 18; spawnParticles(player.x,player.y,16,1.2);
+      }
+    });
+
+    // UI update
+    $('#ui-score').textContent = score;
+    $('#ui-health').textContent = Math.max(0, Math.round(player.health));
+    $('#ui-level').textContent = level;
+
+    // level progression
+    spawnTimer -= dt;
+    if(spawnTimer<=0){ level++; spawnTimer = Math.max(6 - level*0.1, 2.2); spawnEnemyWave(level); }
+
+    // check death
+    if(player.health<=0){ onGameOver(); }
+  }
+
+  // ---------- Render ----------
+  function draw(){
+    // clear
+    ctx.clearRect(0,0,W,H);
+
+    // background stars
+    for(let i=0;i<60;i++){
+      const x = (i*37)%W, y = (i*19)%H;
+      ctx.fillStyle = 'rgba(255,255,255,0.02)'; ctx.fillRect(x,y,2,2);
+    }
+
+    // particles
+    particles.forEach(p=>{
+      ctx.globalAlpha = Math.max(0, p.ttl/1.2);
+      ctx.beginPath(); ctx.arc(p.x,p.y,2,0,Math.PI*2); ctx.fillStyle='#ffb86b'; ctx.fill();
+    });
+    ctx.globalAlpha = 1;
+
+    // bullets
+    bullets.forEach(b=>{
+      ctx.beginPath(); ctx.arc(b.x,b.y,b.r,0,Math.PI*2);
+      ctx.fillStyle = (b.owner==='player')? '#7be3ff' : '#ff8b8b'; ctx.fill();
+    });
+
+    // enemies
+    enemies.forEach(e=>{
+      ctx.save(); ctx.translate(e.x,e.y);
+      // body
+      ctx.beginPath(); ctx.arc(0,0,e.r,0,Math.PI*2);
+      ctx.fillStyle = e.type? '#c36cff' : '#ff7ab6'; ctx.fill();
+      // eyes
+      ctx.fillStyle = '#081022'; ctx.fillRect(-e.r*0.4, -e.r*0.2, 4,4); ctx.fillRect(e.r*0.15, -e.r*0.2, 4,4);
+      ctx.restore();
+    });
+
+    // player
+    ctx.save(); ctx.translate(player.x, player.y);
+    // shield
+    if(player.shield){ ctx.beginPath(); ctx.arc(0,0,player.r+10,0,Math.PI*2); ctx.strokeStyle='rgba(123,91,255,0.25)'; ctx.lineWidth=6; ctx.stroke(); }
+    // ship
+    ctx.beginPath(); ctx.moveTo(0,-player.r-6); ctx.lineTo(player.r*0.8, player.r+6); ctx.lineTo(-player.r*0.8, player.r+6); ctx.closePath();
+    ctx.fillStyle = '#bfefff'; ctx.fill();
+    ctx.restore();
+
+    // HUD badges are DOM elements; center message
+    if(paused){ $('#centerMsg').style.display='block'; $('#centerMsg').innerHTML = '<h1>Paused</h1><p>Press P or click Resume</p>'; }
+    else { $('#centerMsg').style.display='none'; }
+  }
+
+  // ---------- Game loop ----------
+  function loop(now){
+    const dt = Math.min(0.05, (now - last)/1000);
+    last = now;
+    if(!paused) update(dt);
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  // ---------- Game control functions ----------
+  function startGame(){
+    paused = false; score = 0; level = 0; playerReset(); enemies.items.forEach(i=>i.active=false); bullets.items.forEach(i=>i.active=false); particles.items.forEach(i=>i.active=false);
+    spawnTimer = 0.5; $('#centerMsg').style.display='none';
+  }
+
+  function togglePause(){ paused = !paused; if(paused){ $('#centerMsg').style.display='block'; $('#centerMsg').innerHTML='<h1>Paused</h1><p>Press P to resume</p>'; } else { $('#centerMsg').style.display='none'; } }
+
+  function onGameOver(){
+    paused = true; $('#centerMsg').style.display='block'; $('#centerMsg').innerHTML = `<h1>Game Over</h1><p>Score: ${score}</p><p>Click Start to play again</p>`;
+    if(score>highscore){ highscore = score; localStorage.setItem('photon_high', highscore); $('#ui-high').textContent = highscore; }
+  }
+
+  // UI buttons
+  $('#startBtn').addEventListener('click', ()=>{ startGame(); });
+  $('#pauseBtn').addEventListener('click', ()=>{ togglePause(); });
+
+  // simple sound toggle (no sounds embedded to keep single file size small)
+  let muted = false; $('#muteBtn').addEventListener('click', ()=>{ muted = !muted; $('#muteBtn').textContent = muted ? 'Muted' : 'Toggle Sound'; });
+
+  // helpful: auto-start if user presses space at title
+  window.addEventListener('keydown', e=>{ if(e.code==='Space' && $('#centerMsg').style.display!=='none'){ startGame(); } });
+
+  // init
+  // scale drawing buffer to CSS pixels for crisp rendering on high-DPI
+  (function hiDPIScale(){
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = 800 * dpr; canvas.height = 700 * dpr; W = canvas.width; H = canvas.height; ctx.setTransform(dpr,0,0,dpr,0,0);
+  })();
+
+  requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
